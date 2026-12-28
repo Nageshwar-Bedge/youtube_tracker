@@ -17,4 +17,9 @@ public interface UserPlaylistRepository
 
     boolean existsByUser_IdAndPlaylist_Id(
             Long userId, Long playlistId);
+
+    @EntityGraph(attributePaths = {"video"})
+    List<PlaylistVideo> findByPlaylist_IdOrderByPositionAsc(
+            Long playlistId
+    );
 }

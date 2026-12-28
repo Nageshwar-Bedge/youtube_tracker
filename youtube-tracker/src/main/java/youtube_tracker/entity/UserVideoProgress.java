@@ -1,8 +1,8 @@
+
 package youtube_tracker.entity;
 
-
 import jakarta.persistence.*;
-        import lombok.Getter;
+import lombok.Getter;
 import lombok.Setter;
 import lombok.NoArgsConstructor;
 
@@ -14,6 +14,16 @@ import java.time.LocalDateTime;
         uniqueConstraints = {
                 @UniqueConstraint(
                         columnNames = {"user_id", "video_id"}
+                )
+        },
+        indexes = {
+                @Index(
+                        name = "idx_user_watched",
+                        columnList = "user_id, watched"
+                ),
+                @Index(
+                        name = "idx_user_removed",
+                        columnList = "user_id, removed"
                 )
         }
 )

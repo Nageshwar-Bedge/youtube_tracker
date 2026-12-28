@@ -1,8 +1,9 @@
+
 package youtube_tracker.entity;
 
-
 import jakarta.persistence.*;
-        import lombok.Getter;
+import jakarta.persistence.Index;
+import lombok.Getter;
 import lombok.Setter;
 import lombok.NoArgsConstructor;
 
@@ -14,6 +15,12 @@ import java.time.LocalDateTime;
         uniqueConstraints = {
                 @UniqueConstraint(
                         columnNames = {"user_id", "playlist_id"}
+                )
+        },
+        indexes = {
+                @Index(
+                        name = "idx_user_playlist_active",
+                        columnList = "user_id, active"
                 )
         }
 )

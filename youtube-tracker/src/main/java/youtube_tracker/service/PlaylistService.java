@@ -44,7 +44,10 @@ import java.util.Optional;
 import java.util.Map;
 import java.util.Collections;
 import java.util.stream.Collectors;
-
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 @Service
 public class PlaylistService {
 
@@ -579,5 +582,77 @@ public class PlaylistService {
                         HttpStatus.NOT_FOUND,
                         "Playlist not found in your dashboard"
                 ));
+    }
+
+    @Transactional(readOnly = true)
+    public PagedPlaylistVideosResponse getPlaylistVideos(
+            Long playlistId,
+            Long userId,
+            int page,
+            int size) {
+
+        verifyActiveSubscription(userId, playlistId);
+
+        if (page < 0 || size < 1 || size > 100) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invalid page or page size"
+            );
+        }
+
+        Pageable pageable = PageRequest.of(
+                page,
+                size,
+                Sort.by("position").ascending()
+        );
+
+        Page<PlaylistVideo> playlistPage =
+                playlistVideoRepository.findByPlaylist_Id(
+                        playlistId,
+                        pageable
+                );
+
+        List<PlaylistVideo> playlistVideos =
+                playlistPage.getContent();
+
+        Map<Long, UserVideoProgress> progressMap =
+                getProgressMap(userId, playlistVideos);
+
+        List<VideoResponse> videos = playlistVideos.stream()
+                .map(playlistVideo -> {
+
+                    Video video = playlistVideo.getVideo();
+
+                    UserVideoProgress progress =
+                            progressMap.get(video.getId());
+
+                    boolean watched = progress != null &&
+                            Boolean.TRUE.equals(progress.getWatched());
+
+                    boolean removed = progress != null &&
+                            Boolean.TRUE.equals(progress.getRemoved());
+
+                    return new VideoResponse(
+                            video.getId(),
+                            video.getYoutubeVideoId(),
+                            video.getTitle(),
+                            video.getThumbnailUrl(),
+                            playlistVideo.getPosition(),
+                            watched,
+                            removed
+                    );
+                })
+                .filter(video -> !Boolean.TRUE.equals(video.getRemoved()))
+                .toList();
+
+        return new PagedPlaylistVideosResponse(
+                videos,
+                playlistPage.getNumber(),
+                playlistPage.getTotalPages(),
+                playlistPage.getTotalElements(),
+                playlistPage.getSize(),
+                playlistPage.hasNext(),
+                playlistPage.hasPrevious()
+        );
     }
 }
