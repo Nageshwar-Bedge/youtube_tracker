@@ -12,6 +12,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import youtube_tracker.dto.PlaylistProgressResponse;
+import youtube_tracker.dto.ResumeVideoResponse;
 
 @RestController
 @RequestMapping("/api/playlists")
@@ -56,5 +59,109 @@ public class PlaylistController {
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(response);
+    }
+
+
+    @GetMapping
+    public ResponseEntity<List<PlaylistResponse>> getUserPlaylists(
+            Authentication authentication) {
+
+        Long userId = userService.getUserIdByEmail(
+                authentication.getName()
+        );
+
+        List<PlaylistResponse> playlists =
+                playlistService.getUserPlaylists(userId);
+
+        return ResponseEntity.ok(playlists);
+    }
+
+
+    @GetMapping("/{playlistId}")
+    public ResponseEntity<PlaylistDetailsResponse> getPlaylistDetails(
+            @PathVariable Long playlistId,
+            Authentication authentication) {
+
+        Long userId = userService.getUserIdByEmail(
+                authentication.getName()
+        );
+
+        PlaylistDetailsResponse response =
+                playlistService.getPlaylistDetails(
+                        playlistId,
+                        userId
+                );
+
+        return ResponseEntity.ok(response);
+    }
+
+
+
+    @DeleteMapping("/{playlistId}/videos/{videoId}")
+    public ResponseEntity<Void> removeVideo(
+            @PathVariable Long playlistId,
+            @PathVariable Long videoId,
+            Authentication authentication) {
+
+        Long userId = userService.getUserIdByEmail(
+                authentication.getName()
+        );
+
+        playlistService.removeVideo(
+                playlistId,
+                videoId,
+                userId
+        );
+
+        return ResponseEntity.noContent().build();
+    }
+
+
+    @DeleteMapping("/{playlistId}")
+    public ResponseEntity<Void> removePlaylist(
+            @PathVariable Long playlistId,
+            Authentication authentication) {
+
+        Long userId = userService.getUserIdByEmail(
+                authentication.getName()
+        );
+
+        playlistService.removePlaylist(playlistId, userId);
+
+        return ResponseEntity.noContent().build();
+    }
+
+
+    @GetMapping("/{playlistId}/progress")
+    public ResponseEntity<PlaylistProgressResponse> getPlaylistProgress(
+            @PathVariable Long playlistId,
+            Authentication authentication) {
+
+        Long userId = userService.getUserIdByEmail(
+                authentication.getName()
+        );
+
+        PlaylistProgressResponse response =
+                playlistService.getPlaylistProgress(
+                        playlistId,
+                        userId
+                );
+
+        return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/{playlistId}/resume")
+    public ResponseEntity<ResumeVideoResponse> getResumeVideo(
+            @PathVariable Long playlistId,
+            Authentication authentication) {
+
+        Long userId = userService.getUserIdByEmail(
+                authentication.getName()
+        );
+
+        ResumeVideoResponse response =
+                playlistService.getResumeVideo(playlistId, userId);
+
+        return ResponseEntity.ok(response);
     }
 }

@@ -1,3 +1,4 @@
+
 package youtube_tracker.repository;
 
 import youtube_tracker.entity.UserVideoProgress;
@@ -17,4 +18,11 @@ public interface UserVideoProgressRepository
 
     List<UserVideoProgress> findByUser_IdAndRemovedTrue(
             Long userId);
+
+    List<UserVideoProgress> findByUser_IdAndVideo_IdIn(
+            Long userId,
+            List<Long> videoIds
+    );
 }
+
+

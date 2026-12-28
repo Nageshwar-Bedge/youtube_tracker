@@ -11,4 +11,8 @@ public interface PlaylistVideoRepository
     List<PlaylistVideo> findByPlaylistIdOrderByPositionAsc(Long playlistId);
 
     boolean existsByPlaylistIdAndVideoId(Long playlistId, Long videoId);
+
+
+    List<PlaylistVideo> findByPlaylist_IdOrderByPositionAsc(Long playlistId);
+
 }

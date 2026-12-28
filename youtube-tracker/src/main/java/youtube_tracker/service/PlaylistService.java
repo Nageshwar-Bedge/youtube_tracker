@@ -2,37 +2,48 @@
 package youtube_tracker.service;
 
 import youtube_tracker.dto.PlaylistPreviewResponse;
-import youtube_tracker.util.YouTubeUrlParser;
-
-import youtube_tracker.repository.PlaylistRepository;
-import youtube_tracker.repository.VideoRepository;
-import youtube_tracker.repository.PlaylistVideoRepository;
-import youtube_tracker.repository.UserPlaylistRepository;
-import youtube_tracker.repository.UserRepository;
-
-import org.springframework.stereotype.Service;
-import youtube_tracker.entity.Playlist;
+import youtube_tracker.dto.PlaylistData;
+import youtube_tracker.dto.PlaylistResponse;
+import youtube_tracker.dto.PlaylistDetailsResponse;
+import youtube_tracker.dto.PlaylistProgressResponse;
+import youtube_tracker.dto.VideoResponse;
+import youtube_tracker.dto.VideoProgressResponse;
+import youtube_tracker.dto.ResumeVideoResponse;
 
 import youtube_tracker.dto.youtube.YouTubePlaylistResponse;
 import youtube_tracker.dto.youtube.YouTubePlaylistItemResponse;
 import youtube_tracker.dto.youtube.YouTubePlaylistSnippet;
 import youtube_tracker.dto.youtube.YouTubeThumbnailDetails;
 import youtube_tracker.dto.youtube.YouTubeThumbnail;
-
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
-import org.springframework.http.HttpStatus;
-import youtube_tracker.entity.Video;
-import youtube_tracker.entity.PlaylistVideo;
-
 import youtube_tracker.dto.youtube.YouTubeVideoItemResponse;
 
-import java.util.List;
-
+import youtube_tracker.entity.Playlist;
+import youtube_tracker.entity.PlaylistVideo;
+import youtube_tracker.entity.Video;
 import youtube_tracker.entity.User;
 import youtube_tracker.entity.UserPlaylist;
+import youtube_tracker.entity.UserVideoProgress;
+
+import youtube_tracker.repository.PlaylistRepository;
+import youtube_tracker.repository.VideoRepository;
+import youtube_tracker.repository.PlaylistVideoRepository;
+import youtube_tracker.repository.UserPlaylistRepository;
+import youtube_tracker.repository.UserRepository;
+import youtube_tracker.repository.UserVideoProgressRepository;
+
+import youtube_tracker.util.YouTubeUrlParser;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.Map;
+import java.util.Collections;
+import java.util.stream.Collectors;
 
 @Service
 public class PlaylistService {
@@ -45,6 +56,7 @@ public class PlaylistService {
     private final PlaylistVideoRepository playlistVideoRepository;
     private final UserPlaylistRepository userPlaylistRepository;
     private final UserRepository userRepository;
+    private final UserVideoProgressRepository userVideoProgressRepository;
 
     private final PlaylistPersistenceService playlistPersistenceService;
 
@@ -55,7 +67,9 @@ public class PlaylistService {
             VideoRepository videoRepository,
             PlaylistVideoRepository playlistVideoRepository,
             UserPlaylistRepository userPlaylistRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            UserVideoProgressRepository userVideoProgressRepository,
+            PlaylistPersistenceService playlistPersistenceService) {
 
         this.youTubeService = youTubeService;
         this.youTubeUrlParser = youTubeUrlParser;
@@ -64,42 +78,53 @@ public class PlaylistService {
         this.playlistVideoRepository = playlistVideoRepository;
         this.userPlaylistRepository = userPlaylistRepository;
         this.userRepository = userRepository;
+        this.userVideoProgressRepository = userVideoProgressRepository;
         this.playlistPersistenceService = playlistPersistenceService;
-
     }
+
+    // -----------------------------------------
+    // 1. Preview Playlist
+    // -----------------------------------------
 
     public PlaylistPreviewResponse previewPlaylist(String playlistUrl) {
 
         String playlistId =
                 youTubeUrlParser.extractPlaylistId(playlistUrl);
 
-        var response =
+        return fetchPlaylistPreview(playlistId);
+    }
+
+    private PlaylistPreviewResponse fetchPlaylistPreview(String playlistId) {
+
+        YouTubePlaylistResponse response =
                 youTubeService.getPlaylistDetails(playlistId);
 
         if (response == null ||
                 response.getItems() == null ||
                 response.getItems().isEmpty()) {
 
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.NOT_FOUND,
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
                     "YouTube playlist not found"
             );
         }
 
-        var item = response.getItems().get(0);
-        var snippet = item.getSnippet();
-        var contentDetails = item.getContentDetails();
+        YouTubePlaylistItemResponse item =
+                response.getItems().get(0);
+
+        YouTubePlaylistSnippet snippet = item.getSnippet();
 
         String thumbnailUrl = null;
 
-        if (snippet != null &&
-                snippet.getThumbnails() != null) {
+        if (snippet != null && snippet.getThumbnails() != null) {
 
-            var thumbnails = snippet.getThumbnails();
+            YouTubeThumbnailDetails thumbnails =
+                    snippet.getThumbnails();
 
-            var thumbnail = thumbnails.getHigh() != null
-                    ? thumbnails.getHigh()
-                    : thumbnails.getMedium();
+            YouTubeThumbnail thumbnail =
+                    thumbnails.getHigh() != null
+                            ? thumbnails.getHigh()
+                            : thumbnails.getMedium();
 
             if (thumbnail != null) {
                 thumbnailUrl = thumbnail.getUrl();
@@ -111,198 +136,448 @@ public class PlaylistService {
                 snippet != null ? snippet.getTitle() : null,
                 snippet != null ? snippet.getDescription() : null,
                 thumbnailUrl,
-                contentDetails != null
-                        ? contentDetails.getItemCount()
+                item.getContentDetails() != null
+                        ? item.getContentDetails().getItemCount()
                         : null
         );
     }
 
-    // addPlaylist() will be added here.
-    @Transactional
-    public Playlist getOrCreatePlaylist(String playlistId) {
+    // -----------------------------------------
+    // 2. Fetch Playlist Data from YouTube
+    // -----------------------------------------
 
-        // 1. Check whether playlist already exists
-        return playlistRepository
-                .findByYoutubePlaylistId(playlistId)
-                .orElseGet(() -> {
+    public PlaylistData fetchPlaylistData(String playlistId) {
 
-                    // 2. Fetch playlist details from YouTube
-                    YouTubePlaylistResponse response =
-                            youTubeService.getPlaylistDetails(playlistId);
+        PlaylistPreviewResponse playlistPreview =
+                fetchPlaylistPreview(playlistId);
 
-                    if (response == null ||
-                            response.getItems() == null ||
-                            response.getItems().isEmpty()) {
+        List<YouTubeVideoItemResponse> videos =
+                youTubeService.getAllPlaylistVideos(playlistId);
 
-                        throw new ResponseStatusException(
-                                HttpStatus.NOT_FOUND,
-                                "YouTube playlist not found"
-                        );
-                    }
-
-                    YouTubePlaylistItemResponse item =
-                            response.getItems().get(0);
-
-                    YouTubePlaylistSnippet snippet = item.getSnippet();
-
-                    // 3. Create Playlist entity
-                    Playlist playlist = new Playlist();
-
-                    playlist.setYoutubePlaylistId(item.getId());
-                    playlist.setTitle(snippet.getTitle());
-                    playlist.setDescription(snippet.getDescription());
-
-                    // 4. Extract thumbnail
-                    if (snippet.getThumbnails() != null) {
-
-                        YouTubeThumbnailDetails thumbnails =
-                                snippet.getThumbnails();
-
-                        YouTubeThumbnail thumbnail =
-                                thumbnails.getHigh() != null
-                                        ? thumbnails.getHigh()
-                                        : thumbnails.getMedium();
-
-                        if (thumbnail != null) {
-                            playlist.setThumbnailUrl(thumbnail.getUrl());
-                        }
-                    }
-
-                    // 5. Set total videos
-                    if (item.getContentDetails() != null) {
-                        playlist.setTotalVideos(
-                                item.getContentDetails().getItemCount()
-                        );
-                    }
-
-                    // 6. Save playlist in MySQL
-                    return playlistRepository.save(playlist);
-                });
+        return new PlaylistData(playlistPreview, videos);
     }
 
-    @Transactional
-    public void savePlaylistVideos(
-            Playlist playlist,
-            List<YouTubeVideoItemResponse> youtubeVideos) {
+    // -----------------------------------------
+    // 3. Add Playlist
+    // -----------------------------------------
 
-        for (YouTubeVideoItemResponse item : youtubeVideos) {
-
-            // 1. Extract YouTube video ID
-            String youtubeVideoId =
-                    item.getContentDetails().getVideoId();
-
-            // 2. Find existing video or create a new one
-            Video video = videoRepository
-                    .findByYoutubeVideoId(youtubeVideoId)
-                    .orElseGet(() -> {
-
-                        Video newVideo = new Video();
-
-                        newVideo.setYoutubeVideoId(youtubeVideoId);
-                        newVideo.setTitle(item.getSnippet().getTitle());
-
-                        if (item.getSnippet().getThumbnails() != null) {
-
-                            var thumbnails =
-                                    item.getSnippet().getThumbnails();
-
-                            var thumbnail = thumbnails.getHigh() != null
-                                    ? thumbnails.getHigh()
-                                    : thumbnails.getMedium();
-
-                            if (thumbnail != null) {
-                                newVideo.setThumbnailUrl(thumbnail.getUrl());
-                            }
-                        }
-
-                        return videoRepository.save(newVideo);
-                    });
-
-            // 3. Create playlist-video relationship
-            PlaylistVideo playlistVideo = new PlaylistVideo();
-
-            playlistVideo.setPlaylist(playlist);
-            playlistVideo.setVideo(video);
-            playlistVideo.setPosition(item.getSnippet().getPosition());
-
-            // 4. Save relationship
-            playlistVideoRepository.save(playlistVideo);
-        }
-    }
-    @Transactional
-    public void addUserPlaylist(Long userId, Playlist playlist) {
-
-        // 1. Check existing subscription
-        UserPlaylist userPlaylist = userPlaylistRepository
-                .findByUser_IdAndPlaylist_Id(userId, playlist.getId())
-                .orElse(null);
-
-        // 2. Prevent duplicate active subscription
-        if (userPlaylist != null && Boolean.TRUE.equals(userPlaylist.getActive())) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "You have already added this playlist"
-            );
-        }
-
-        // 3. Find user if subscription doesn't exist
-        if (userPlaylist == null) {
-
-            User user = userRepository.findById(userId)
-                    .orElseThrow(() -> new ResponseStatusException(
-                            HttpStatus.NOT_FOUND,
-                            "User not found"
-                    ));
-
-            userPlaylist = new UserPlaylist();
-            userPlaylist.setUser(user);
-            userPlaylist.setPlaylist(playlist);
-        }
-
-        // 4. Activate subscription
-        userPlaylist.setActive(true);
-        userPlaylist.setAddedAt(LocalDateTime.now());
-
-        // 5. Save subscription
-        userPlaylistRepository.save(userPlaylist);
-    }
     public PlaylistPreviewResponse addPlaylist(
-            String playlistUrl, Long userId) {
+            String playlistUrl,
+            Long userId) {
 
-        // 1. Extract playlist ID
         String playlistId =
                 youTubeUrlParser.extractPlaylistId(playlistUrl);
 
-        // 2. Get existing playlist or create a new one
-        Playlist playlist = getOrCreatePlaylist(playlistId);
+        Optional<Playlist> existingPlaylist =
+                playlistRepository.findByYoutubePlaylistId(playlistId);
 
-        // 3. Fetch and save videos only for a new playlist
-        // This check will be handled using a playlist existence
-        // check before creation in our refined implementation.
+        // Playlist already exists in database
+        if (existingPlaylist.isPresent()) {
 
-        // 4. Create user subscription
-        addUserPlaylist(userId, playlist);
+            Playlist playlist = existingPlaylist.get();
 
-        // 5. Return playlist details
-        return new PlaylistPreviewResponse(
+            playlistPersistenceService.subscribeToExistingPlaylist(
+                    playlist.getId(),
+                    userId
+            );
+
+            return new PlaylistPreviewResponse(
+                    playlist.getYoutubePlaylistId(),
+                    playlist.getTitle(),
+                    playlist.getDescription(),
+                    playlist.getThumbnailUrl(),
+                    playlist.getTotalVideos()
+            );
+        }
+
+        // New playlist: fetch YouTube data outside the DB transaction
+        PlaylistData playlistData =
+                fetchPlaylistData(playlistId);
+
+        // Save playlist, videos and user subscription
+        playlistPersistenceService.saveNewPlaylistAndSubscribe(
+                playlistData,
+                userId
+        );
+
+        return playlistData.getPlaylistPreview();
+    }
+
+    // -----------------------------------------
+    // 4. Get All Playlists for Logged-in User
+    // -----------------------------------------
+
+    @Transactional(readOnly = true)
+    public List<PlaylistResponse> getUserPlaylists(Long userId) {
+
+        List<UserPlaylist> userPlaylists =
+                userPlaylistRepository.findByUser_IdAndActiveTrue(userId);
+
+        return userPlaylists.stream()
+                .map(userPlaylist -> {
+
+                    Playlist playlist = userPlaylist.getPlaylist();
+
+                    return new PlaylistResponse(
+                            playlist.getId(),
+                            playlist.getYoutubePlaylistId(),
+                            playlist.getTitle(),
+                            playlist.getDescription(),
+                            playlist.getThumbnailUrl(),
+                            playlist.getTotalVideos()
+                    );
+                })
+                .toList();
+    }
+
+    // -----------------------------------------
+    // 5. Get Playlist Details with Videos
+    // -----------------------------------------
+
+    @Transactional(readOnly = true)
+    public PlaylistDetailsResponse getPlaylistDetails(
+            Long playlistId,
+            Long userId) {
+
+        verifyActiveSubscription(userId, playlistId);
+
+        Playlist playlist = playlistRepository.findById(playlistId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Playlist not found"
+                ));
+
+        List<PlaylistVideo> playlistVideos =
+                playlistVideoRepository
+                        .findByPlaylist_IdOrderByPositionAsc(playlistId);
+
+        Map<Long, UserVideoProgress> progressMap =
+                getProgressMap(userId, playlistVideos);
+
+        List<VideoResponse> videos = playlistVideos.stream()
+                .map(playlistVideo -> {
+
+                    Video video = playlistVideo.getVideo();
+
+                    UserVideoProgress progress =
+                            progressMap.get(video.getId());
+
+                    boolean watched = progress != null &&
+                            Boolean.TRUE.equals(progress.getWatched());
+
+                    boolean removed = progress != null &&
+                            Boolean.TRUE.equals(progress.getRemoved());
+
+                    return new VideoResponse(
+                            video.getId(),
+                            video.getYoutubeVideoId(),
+                            video.getTitle(),
+                            video.getThumbnailUrl(),
+                            playlistVideo.getPosition(),
+                            watched,
+                            removed
+                    );
+                })
+                .filter(video -> !Boolean.TRUE.equals(video.getRemoved()))
+                .toList();
+
+        return new PlaylistDetailsResponse(
+                playlist.getId(),
                 playlist.getYoutubePlaylistId(),
                 playlist.getTitle(),
                 playlist.getDescription(),
                 playlist.getThumbnailUrl(),
-                playlist.getTotalVideos()
+                playlist.getTotalVideos(),
+                videos
         );
     }
 
-    public PlaylistData fetchPlaylistData(String playlistId) {
+    // -----------------------------------------
+    // 6. Mark Video as Watched / Unwatched
+    // -----------------------------------------
 
-        // Fetch playlist metadata
-        PlaylistPreviewResponse playlist =
-                fetchPlaylistPreview(playlistId);
+    @Transactional
+    public VideoProgressResponse updateVideoProgress(
+            Long videoId,
+            Long userId,
+            Boolean watched) {
 
-        // Fetch all playlist videos
-        List<YouTubeVideoItemResponse> videos =
-                youTubeService.getAllPlaylistVideos(playlistId);
+        Video video = videoRepository.findById(videoId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Video not found"
+                ));
 
-        return new PlaylistData(playlist, videos);
+        UserVideoProgress progress =
+                userVideoProgressRepository
+                        .findByUser_IdAndVideo_Id(userId, videoId)
+                        .orElseGet(() -> {
+
+                            User user = userRepository.findById(userId)
+                                    .orElseThrow(() ->
+                                            new ResponseStatusException(
+                                                    HttpStatus.NOT_FOUND,
+                                                    "User not found"
+                                            ));
+
+                            UserVideoProgress newProgress =
+                                    new UserVideoProgress();
+
+                            newProgress.setUser(user);
+                            newProgress.setVideo(video);
+                            newProgress.setRemoved(false);
+
+                            return newProgress;
+                        });
+
+        progress.setWatched(watched);
+
+        progress.setWatchedAt(
+                Boolean.TRUE.equals(watched)
+                        ? LocalDateTime.now()
+                        : null
+        );
+
+        UserVideoProgress savedProgress =
+                userVideoProgressRepository.save(progress);
+
+        return new VideoProgressResponse(
+                videoId,
+                savedProgress.getWatched(),
+                savedProgress.getWatchedAt()
+        );
+    }
+
+    // -----------------------------------------
+    // 7. Remove Individual Video
+    // -----------------------------------------
+
+    @Transactional
+    public void removeVideo(
+            Long playlistId,
+            Long videoId,
+            Long userId) {
+
+        verifyActiveSubscription(userId, playlistId);
+
+        boolean videoExists =
+                playlistVideoRepository
+                        .existsByPlaylistIdAndVideoId(playlistId, videoId);
+
+        if (!videoExists) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Video not found in this playlist"
+            );
+        }
+
+        UserVideoProgress progress =
+                userVideoProgressRepository
+                        .findByUser_IdAndVideo_Id(userId, videoId)
+                        .orElseGet(() -> {
+
+                            User user = userRepository.findById(userId)
+                                    .orElseThrow(() ->
+                                            new ResponseStatusException(
+                                                    HttpStatus.NOT_FOUND,
+                                                    "User not found"
+                                            ));
+
+                            Video video = videoRepository.findById(videoId)
+                                    .orElseThrow(() ->
+                                            new ResponseStatusException(
+                                                    HttpStatus.NOT_FOUND,
+                                                    "Video not found"
+                                            ));
+
+                            UserVideoProgress newProgress =
+                                    new UserVideoProgress();
+
+                            newProgress.setUser(user);
+                            newProgress.setVideo(video);
+                            newProgress.setWatched(false);
+
+                            return newProgress;
+                        });
+
+        progress.setRemoved(true);
+
+        userVideoProgressRepository.save(progress);
+    }
+
+    // -----------------------------------------
+    // 8. Remove Playlist from User Dashboard
+    // -----------------------------------------
+
+    @Transactional
+    public void removePlaylist(Long playlistId, Long userId) {
+
+        UserPlaylist userPlaylist =
+                userPlaylistRepository
+                        .findByUser_IdAndPlaylist_Id(userId, playlistId)
+                        .filter(subscription ->
+                                Boolean.TRUE.equals(subscription.getActive()))
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Playlist not found in your dashboard"
+                        ));
+
+        userPlaylist.setActive(false);
+
+        userPlaylistRepository.save(userPlaylist);
+    }
+
+    // -----------------------------------------
+    // 9. Calculate Playlist Progress
+    // -----------------------------------------
+
+    @Transactional(readOnly = true)
+    public PlaylistProgressResponse getPlaylistProgress(
+            Long playlistId,
+            Long userId) {
+
+        verifyActiveSubscription(userId, playlistId);
+
+        List<PlaylistVideo> playlistVideos =
+                playlistVideoRepository
+                        .findByPlaylist_IdOrderByPositionAsc(playlistId);
+
+        Map<Long, UserVideoProgress> progressMap =
+                getProgressMap(userId, playlistVideos);
+
+        int totalVideos = playlistVideos.size();
+        int removedVideos = 0;
+        int watchedVideos = 0;
+
+        for (PlaylistVideo playlistVideo : playlistVideos) {
+
+            UserVideoProgress progress =
+                    progressMap.get(playlistVideo.getVideo().getId());
+
+            if (progress == null) {
+                continue;
+            }
+
+            if (Boolean.TRUE.equals(progress.getRemoved())) {
+                removedVideos++;
+                continue;
+            }
+
+            if (Boolean.TRUE.equals(progress.getWatched())) {
+                watchedVideos++;
+            }
+        }
+
+        int visibleVideos = totalVideos - removedVideos;
+
+        int remainingVideos = visibleVideos - watchedVideos;
+
+        double completionPercentage = visibleVideos == 0
+                ? 0.0
+                : (watchedVideos * 100.0) / visibleVideos;
+
+        completionPercentage =
+                Math.round(completionPercentage * 100.0) / 100.0;
+
+        return new PlaylistProgressResponse(
+                playlistId,
+                totalVideos,
+                removedVideos,
+                visibleVideos,
+                watchedVideos,
+                remainingVideos,
+                completionPercentage
+        );
+    }
+
+    // -----------------------------------------
+    // 10. Resume from First Unwatched Video
+    // -----------------------------------------
+
+    @Transactional(readOnly = true)
+    public ResumeVideoResponse getResumeVideo(
+            Long playlistId,
+            Long userId) {
+
+        verifyActiveSubscription(userId, playlistId);
+
+        List<PlaylistVideo> playlistVideos =
+                playlistVideoRepository
+                        .findByPlaylist_IdOrderByPositionAsc(playlistId);
+
+        Map<Long, UserVideoProgress> progressMap =
+                getProgressMap(userId, playlistVideos);
+
+        for (PlaylistVideo playlistVideo : playlistVideos) {
+
+            Video video = playlistVideo.getVideo();
+
+            UserVideoProgress progress =
+                    progressMap.get(video.getId());
+
+            if (progress != null &&
+                    (Boolean.TRUE.equals(progress.getRemoved()) ||
+                            Boolean.TRUE.equals(progress.getWatched()))) {
+                continue;
+            }
+
+            return new ResumeVideoResponse(
+                    video.getId(),
+                    video.getYoutubeVideoId(),
+                    video.getTitle(),
+                    video.getThumbnailUrl(),
+                    playlistVideo.getPosition(),
+                    "https://www.youtube.com/watch?v="
+                            + video.getYoutubeVideoId()
+            );
+        }
+
+        return null;
+    }
+
+    // -----------------------------------------
+    // 11. Reusable Progress Map (Part 32)
+    // -----------------------------------------
+
+    private Map<Long, UserVideoProgress> getProgressMap(
+            Long userId,
+            List<PlaylistVideo> playlistVideos) {
+
+        List<Long> videoIds = playlistVideos.stream()
+                .map(playlistVideo -> playlistVideo.getVideo().getId())
+                .distinct()
+                .toList();
+
+        if (videoIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        List<UserVideoProgress> progressList =
+                userVideoProgressRepository
+                        .findByUser_IdAndVideo_IdIn(userId, videoIds);
+
+        return progressList.stream()
+                .collect(Collectors.toMap(
+                        progress -> progress.getVideo().getId(),
+                        progress -> progress
+                ));
+    }
+
+    // -----------------------------------------
+    // 12. Verify User Playlist Subscription
+    // -----------------------------------------
+
+    private void verifyActiveSubscription(
+            Long userId,
+            Long playlistId) {
+
+        userPlaylistRepository
+                .findByUser_IdAndPlaylist_Id(userId, playlistId)
+                .filter(subscription ->
+                        Boolean.TRUE.equals(subscription.getActive()))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Playlist not found in your dashboard"
+                ));
     }
 }
