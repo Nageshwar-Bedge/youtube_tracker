@@ -1,6 +1,5 @@
+
 package youtube_tracker.exception;
-
-
 
 public class ResourceAlreadyExistsException extends RuntimeException {
 

@@ -16,6 +16,14 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import youtube_tracker.dto.PlaylistProgressResponse;
 import youtube_tracker.dto.ResumeVideoResponse;
 import youtube_tracker.dto.PagedPlaylistVideosResponse;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.security.core.Authentication;
+import org.springframework.http.ResponseEntity;
+
+
 @RestController
 @RequestMapping("/api/playlists")
 public class PlaylistController {
@@ -171,6 +179,28 @@ public class PlaylistController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             Authentication authentication) {
+
+        Long userId = userService.getUserIdByEmail(
+                authentication.getName()
+        );
+
+        PagedPlaylistVideosResponse response =
+                playlistService.getPlaylistVideos(
+                        playlistId,
+                        userId,
+                        page,
+                        size
+                );
+
+        return ResponseEntity.ok(response);
+    }
+    @GetMapping("/{playlistId}/videos")
+    public ResponseEntity<PagedPlaylistVideosResponse> getPlaylistVideos(
+            @PathVariable Long playlistId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            Authentication authentication
+    ) {
 
         Long userId = userService.getUserIdByEmail(
                 authentication.getName()

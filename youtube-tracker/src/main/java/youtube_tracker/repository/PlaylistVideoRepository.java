@@ -8,7 +8,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
-import org.springframework.data.jpa.repository.EntityGraph;
+
 import java.util.List;
 
 public interface PlaylistVideoRepository
@@ -37,10 +37,5 @@ public interface PlaylistVideoRepository
     """)
     List<PlaylistVideo> findPlaylistVideosWithVideo(
             @Param("playlistId") Long playlistId
-    );
-
-    @EntityGraph(attributePaths = {"video"})
-    List<PlaylistVideo> findByPlaylist_IdOrderByPositionAsc(
-            Long playlistId
     );
 }

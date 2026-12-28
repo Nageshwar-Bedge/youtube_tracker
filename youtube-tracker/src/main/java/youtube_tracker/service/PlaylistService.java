@@ -48,6 +48,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+
+
 @Service
 public class PlaylistService {
 
@@ -653,6 +655,81 @@ public class PlaylistService {
                 playlistPage.getSize(),
                 playlistPage.hasNext(),
                 playlistPage.hasPrevious()
+        );
+    }
+    @Transactional(readOnly = true)
+    public PagedPlaylistVideosResponse getPlaylistVideos(
+            Long playlistId,
+            Long userId,
+            int page,
+            int size
+    ) {
+
+        verifyActiveSubscription(playlistId, userId);
+
+        if (page < 0) {
+            throw new IllegalArgumentException(
+                    "Page number cannot be negative"
+            );
+        }
+
+        if (size < 1 || size > 100) {
+            throw new IllegalArgumentException(
+                    "Page size must be between 1 and 100"
+            );
+        }
+
+        Pageable pageable = PageRequest.of(
+                page,
+                size,
+                Sort.by("position").ascending()
+        );
+
+        Page<PlaylistVideo> videoPage =
+                playlistVideoRepository.findByPlaylist_Id(
+                        playlistId,
+                        pageable
+                );
+
+        List<PlaylistVideo> playlistVideos = videoPage.getContent();
+
+        Map<Long, UserVideoProgress> progressMap =
+                getProgressMap(userId, playlistVideos);
+
+        List<VideoResponse> videos = playlistVideos.stream()
+                .filter(pv -> {
+                    UserVideoProgress progress =
+                            progressMap.get(pv.getVideo().getId());
+
+                    return progress == null ||
+                            !Boolean.TRUE.equals(progress.getRemoved());
+                })
+                .map(pv -> {
+                    UserVideoProgress progress =
+                            progressMap.get(pv.getVideo().getId());
+
+                    return new VideoResponse(
+                            pv.getVideo().getId(),
+                            pv.getVideo().getYoutubeVideoId(),
+                            pv.getVideo().getTitle(),
+                            pv.getVideo().getThumbnailUrl(),
+                            pv.getPosition(),
+                            progress != null && Boolean.TRUE.equals(
+                                    progress.getWatched()
+                            ),
+                            false
+                    );
+                })
+                .toList();
+
+        return new PagedPlaylistVideosResponse(
+                videos,
+                videoPage.getNumber(),
+                videoPage.getTotalPages(),
+                videoPage.getTotalElements(),
+                videoPage.getSize(),
+                videoPage.hasNext(),
+                videoPage.hasPrevious()
         );
     }
 }

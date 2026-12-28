@@ -10,16 +10,10 @@ import java.util.List;
 public class PagedPlaylistVideosResponse {
 
     private List<VideoResponse> videos;
-
     private int currentPage;
-
     private int totalPages;
-
     private long totalItems;
-
     private int pageSize;
-
     private boolean hasNext;
-
     private boolean hasPrevious;
 }
